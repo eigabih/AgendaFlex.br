@@ -1,0 +1,696 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>AGENDAFLEX — Cliente / Profissional</title>
+<link rel="stylesheet" href="style.css">
+
+
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>AGENDAFLEX</h1>
+      <div class="small">Escolha seu papel: Cliente ou Profissional — e acesse seu painel.</div>
+    </div>
+    <div style="margin-left:auto" id="userInfo"></div>
+    <button id="logoutBtn" class="hidden secondary">Sair</button>
+  </header>
+
+  <main id="main"></main>
+
+  <footer>Obs: dados salvos localmente no navegador (localStorage).</footer>
+</div>
+
+<script>
+/* ============================
+   AGENDAFLEX — single-file app
+   ============================ */
+
+/* ------- Storage keys & helpers ------- */
+const KEY_USERS = 'af_users_v1'
+const KEY_SERVICES = 'af_services_v1'
+const KEY_SLOTS = 'af_slots_v1'
+const KEY_REQUESTS = 'af_requests_v1'
+const KEY_LOGGED = 'af_logged_user_v1'
+
+function read(key){ return JSON.parse(localStorage.getItem(key) || '[]') }
+function write(key, val){ localStorage.setItem(key, JSON.stringify(val)) }
+function getLogged(){ return JSON.parse(localStorage.getItem(KEY_LOGGED) || 'null') }
+function setLogged(u){ localStorage.setItem(KEY_LOGGED, JSON.stringify(u)); renderHeader() }
+function logout(){ localStorage.removeItem(KEY_LOGGED); renderHeader(); navigate('landing') }
+function uid(prefix='id'){ return prefix + '_' + Math.random().toString(36).slice(2,9) }
+
+const $main = document.getElementById('main')
+const $userInfo = document.getElementById('userInfo')
+const $logoutBtn = document.getElementById('logoutBtn')
+
+/* initialize storage arrays if absent */
+if(!localStorage.getItem(KEY_USERS)) write(KEY_USERS, [])
+if(!localStorage.getItem(KEY_SERVICES)) write(KEY_SERVICES, [])
+if(!localStorage.getItem(KEY_SLOTS)) write(KEY_SLOTS, [])
+if(!localStorage.getItem(KEY_REQUESTS)) write(KEY_REQUESTS, [])
+
+/* ------- Header / user info ------- */
+function renderHeader(){
+  const user = getLogged()
+  if(user){
+    $userInfo.innerHTML = `<div><strong>${escapeHtml(user.nome)}</strong><div class="small">${escapeHtml(user.tipo)} • ${escapeHtml(user.city||'')}</div></div>`
+    $logoutBtn.classList.remove('hidden')
+  } else {
+    $userInfo.innerHTML = ''
+    $logoutBtn.classList.add('hidden')
+  }
+}
+$logoutBtn.onclick = ()=>{ if(confirm('Deseja realmente sair?')) logout() }
+
+/* escape helper to avoid injection (basic) */
+function escapeHtml(s){ if(!s) return ''; return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }
+
+/* ------- Navigation / History ------- */
+function navigate(route, state={}, replace=false){
+  const fullState = Object.assign({route}, state)
+  const url = '#' + route + (state && state.id ? '/' + state.id : '')
+  if(replace) history.replaceState(fullState, '', url)
+  else history.pushState(fullState, '', url)
+  renderFromState(fullState, {push:false})
+}
+
+window.onpopstate = function(event){
+  const st = event.state || {route:'landing'}
+  renderFromState(st, {push:false})
+}
+
+function renderFromState(state, opts={push:true}){
+  const route = state.route || 'landing'
+  switch(route){
+    case 'landing': renderLanding(false); break
+    case 'login': renderLoginForm(false); break
+    case 'register': renderRegisterForm(false, state.preType); break
+    case 'client': renderClientDashboard(false); break
+    case 'prof': renderProfDashboard(false); break
+    case 'viewServices': renderViewProfServices(false, state.profEmail); break
+    case 'addService': showAddServiceForm(false); break
+    case 'addSlot': showAddSlotForm(false); break
+    default: renderLanding(false)
+  }
+}
+
+/* ------- Landing (home) ------- */
+function renderLanding(push=true){
+  $main.innerHTML = `
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h2>Como deseja entrar?</h2>
+        <div class="muted-note">Selecione seu papel ou use login/cadastro existentes.</div>
+        <div style="display:flex;gap:10px;margin-top:14px">
+          <button class="btn" id="toCliente">Sou Cliente</button>
+          <button class="btn" id="toProf">Sou Profissional</button>
+        </div>
+        <hr style="margin:14px 0;border:none;border-top:1px solid #eef2f7"/>
+        <div style="display:flex;gap:10px">
+          <button class="secondary" id="btnLogin">Entrar</button>
+          <button class="secondary" id="btnCadastro">Cadastrar</button>
+        </div>
+      </div>
+
+      <div style="height:14px"></div>
+
+      <div class="card">
+        <h3>Busca rápida de serviços (por cidade)</h3>
+        <div class="muted-note">Procure serviços disponíveis sem criar conta.</div>
+        <label>Digite sua cidade</label>
+        <input id="quickCity" placeholder="Ex: São Paulo" />
+        <div style="margin-top:12px;text-align:right">
+          <button class="btn" id="searchCity">Buscar</button>
+        </div>
+        <div id="quickResults" style="margin-top:12px"></div>
+      </div>
+    </div>
+
+    <aside>
+      <div class="card">
+        <h3>Por que usar?</h3>
+        <ul class="small">
+          <li>Clientes veem serviços por cidade e solicitam agendamentos.</li>
+          <li>Profissionais cadastram serviços, definem expediente e aprovam solicitações.</li>
+          <li>Tudo salvo localmente para demonstrar o fluxo.</li>
+        </ul>
+      </div>
+    </aside>
+  </div>
+  `
+  document.getElementById('toCliente').onclick = ()=> navigate('register',{preType:'cliente'})
+  document.getElementById('toProf').onclick = ()=> navigate('register',{preType:'profissional'})
+  document.getElementById('btnLogin').onclick = ()=> navigate('login')
+  document.getElementById('btnCadastro').onclick = ()=> navigate('register')
+  document.getElementById('searchCity').onclick = quickSearchByCity
+
+  if(push) navigate('landing', {}, true)
+}
+
+/* ------- Login & Register ------- */
+function renderLoginForm(push=true){
+  $main.innerHTML = `
+    <div class="card" style="max-width:700px;margin:0 auto">
+      <button class="back-btn" onclick="history.back()">← Voltar</button>
+      <h2>Login</h2>
+      <form id="loginForm">
+        <label>Email</label>
+        <input id="loginEmail" type="email" required/>
+        <label>Senha</label>
+        <input id="loginSenha" type="password" required/>
+        <div style="margin-top:12px;text-align:right"><button class="btn" type="submit">Entrar</button></div>
+      </form>
+      <div style="margin-top:12px" class="muted-note">Não tem conta? <a href="#" id="linkReg">Cadastre-se</a></div>
+    </div>
+  `
+  document.getElementById('loginForm').onsubmit = (e)=>{
+    e.preventDefault()
+    const email = document.getElementById('loginEmail').value.trim()
+    const senha = document.getElementById('loginSenha').value.trim()
+    const users = read(KEY_USERS)
+    const u = users.find(x=>x.email===email && x.senha===senha)
+    if(!u){ alert('Usuário ou senha incorretos.'); return }
+    setLogged(u)
+    alert('Login realizado.')
+    if(u.tipo==='profissional') navigate('prof')
+    else navigate('client')
+  }
+  document.getElementById('linkReg').onclick = (e)=>{ e.preventDefault(); navigate('register') }
+  if(push) navigate('login')
+}
+
+function renderRegisterForm(push=true, preType=''){
+  $main.innerHTML = `
+    <div class="card" style="max-width:700px;margin:0 auto">
+      <button class="back-btn" onclick="history.back()">← Voltar</button>
+      <h2>Cadastro</h2>
+      <form id="regForm">
+        <label>Nome completo</label>
+        <input id="regName" required/>
+        <label>Email</label>
+        <input id="regEmail" type="email" required/>
+        <label>Senha</label>
+        <input id="regSenha" type="password" required/>
+        <label>Tipo de usuário</label>
+        <select id="regTipo">
+          <option value="cliente">Cliente</option>
+          <option value="profissional">Profissional</option>
+        </select>
+        <label>Cidade</label>
+        <input id="regCity" placeholder="Ex: Belo Horizonte" />
+        <div style="margin-top:12px;text-align:right"><button class="btn" type="submit">Cadastrar</button></div>
+      </form>
+    </div>
+  `
+  if(preType) document.getElementById('regTipo').value = preType
+  document.getElementById('regForm').onsubmit = (e)=>{
+    e.preventDefault()
+    const nome = document.getElementById('regName').value.trim()
+    const email = document.getElementById('regEmail').value.trim()
+    const senha = document.getElementById('regSenha').value.trim()
+    const tipo = document.getElementById('regTipo').value
+    const city = document.getElementById('regCity').value.trim()
+    let users = read(KEY_USERS)
+    if(users.find(u=>u.email===email)){ alert('Email já cadastrado. Use outro.'); return }
+    const newUser = {nome,email,senha,tipo,city}
+    users.push(newUser)
+    write(KEY_USERS, users)
+    setLogged(newUser)
+    alert('Cadastro realizado com sucesso!')
+    if(tipo==='profissional') navigate('prof')
+    else navigate('client')
+  }
+  if(push) navigate('register', {preType}, false)
+}
+
+/* ------- Quick search (public) ------- */
+function quickSearchByCity(){
+  const city = document.getElementById('quickCity').value.trim()
+  const resultsEl = document.getElementById('quickResults')
+  if(!city){ resultsEl.innerHTML = '<div class="muted-note">Informe uma cidade.</div>'; return }
+  const services = read(KEY_SERVICES).filter(s => (s.city||'').toLowerCase() === city.toLowerCase())
+  if(services.length===0){ resultsEl.innerHTML = '<div class="muted-note">Nenhum serviço encontrado nesta cidade.</div>'; return }
+  resultsEl.innerHTML = services.map(s => `
+    <div class="list-item">
+      <strong>${escapeHtml(s.nome)}</strong> — R$ ${Number(s.preco).toFixed(2)} • ${s.duracao}min
+      <div class="muted-note">Profissional: ${escapeHtml(s.profName)} • ${escapeHtml(s.city)}</div>
+      <div style="margin-top:8px">${escapeHtml(s.descricao||'')}</div>
+    </div>
+  `).join('')
+}
+
+/* ------- CLIENT DASHBOARD ------- */
+function renderClientDashboard(push=true){
+  const user = getLogged()
+  if(!user || user.tipo !== 'cliente'){ alert('Acesso permitido apenas para clientes.'); return navigate('landing') }
+  $main.innerHTML = `
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>Painel do Cliente</h2>
+          <div class="muted-note">Bem-vindo, <strong>${escapeHtml(user.nome)}</strong> — ${escapeHtml(user.city||'<i>sem cidade</i>')}</div>
+        </div>
+
+        <div class="card">
+          <h3>Profissionais e Serviços</h3>
+          <div class="muted-note">Filtre por cidade ou veja todos.</div>
+          <div id="clientsProList" style="margin-top:12px"></div>
+        </div>
+
+        <div class="card" style="margin-top:12px">
+          <h3>Minhas solicitações</h3>
+          <div id="myRequests" style="margin-top:10px"></div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="card">
+          <h4>Pesquisar por cidade</h4>
+          <label>Outra cidade</label>
+          <input id="filterCity" value="${escapeHtml(user.city||'')}" />
+          <div style="margin-top:8px;text-align:right"><button id="applyFilter" class="secondary">Aplicar filtro</button></div>
+        </div>
+        <div style="height:12px"></div>
+        <div class="card">
+          <h4>Ajuda rápida</h4>
+          <div class="muted-note">Escolha um profissional, selecione serviço e horário disponível. A solicitação será enviada para aprovação.</div>
+        </div>
+      </aside>
+    </div>
+  `
+  document.getElementById('applyFilter').onclick = ()=> renderClientList(document.getElementById('filterCity').value.trim())
+  renderClientList(user.city || '')
+  renderClientRequests(user.email)
+  if(push) navigate('client')
+}
+
+function renderClientList(city){
+  const proEl = document.getElementById('clientsProList')
+  const users = read(KEY_USERS).filter(u=>u.tipo==='profissional')
+  const services = read(KEY_SERVICES)
+  const cityLower = (city||'').toLowerCase()
+  const profsFiltered = users.filter(p=>{
+    if(!city) return true
+    return ((p.city||'').toLowerCase() === cityLower) || services.some(s => s.profEmail===p.email && (s.city||'').toLowerCase()===cityLower)
+  })
+  if(profsFiltered.length===0){ proEl.innerHTML = '<div class="muted-note">Nenhum profissional encontrado.</div>'; return }
+  proEl.innerHTML = profsFiltered.map(p=>{
+    const svCount = services.filter(s=>s.profEmail===p.email && (!city || (s.city||'').toLowerCase()===cityLower)).length
+    return `<div class="list-item"><strong>${escapeHtml(p.nome)}</strong><div class="muted-note">${escapeHtml(p.city||'')} • ${svCount} serviços</div>
+      <div style="margin-top:8px"><button class="secondary" onclick="navigate('viewServices',{profEmail:'${p.email}'})">Ver serviços</button></div></div>`
+  }).join('')
+}
+
+function renderClientRequests(clientEmail){
+  const requests = read(KEY_REQUESTS).filter(r => r.clientEmail === clientEmail)
+  const el = document.getElementById('myRequests')
+  if(!el) return
+  if(requests.length===0){ el.innerHTML = '<div class="muted-note">Você não fez solicitações ainda.</div>'; return }
+  el.innerHTML = requests.map(r => {
+    const prof = read(KEY_USERS).find(u=>u.email===r.profEmail) || {}
+    const serv = read(KEY_SERVICES).find(s=>s.id===r.serviceId) || {}
+    return `<div class="list-item"><strong>${escapeHtml(serv.nome||r.servico)}</strong><div class="muted-note">${new Date(r.datetime).toLocaleString()} • ${escapeHtml(prof.nome||r.profName)}</div><div style="margin-top:8px">Status: <b>${escapeHtml(r.status)}</b></div></div>`
+  }).join('')
+}
+
+/* ------- VIEW PROFESSIONAL SERVICES (CLIENT FLOW) ------- */
+function renderViewProfServices(push=true, profEmailParam){
+  const profEmail = profEmailParam || (history.state && history.state.profEmail)
+  const user = getLogged(); if(!user || user.tipo!=='cliente'){ alert('Faça login como cliente para solicitar.'); return navigate('login') }
+  const prof = read(KEY_USERS).find(u=>u.email===profEmail)
+  if(!prof){ alert('Profissional não encontrado.'); return navigate('client') }
+  const services = read(KEY_SERVICES).filter(s => s.profEmail === profEmail)
+  const slots = read(KEY_SLOTS).filter(sl => sl.profEmail === profEmail && new Date(sl.datetime) >= new Date())
+  $main.innerHTML = `
+    <div class="card" style="max-width:900px;margin:0 auto">
+      <button class="back-btn" onclick="history.back()">← Voltar</button>
+      <h2>Serviços de ${escapeHtml(prof.nome)}</h2>
+      <div class="muted-note">${escapeHtml(prof.city||'')} • ${services.length} serviços</div>
+      <div style="margin-top:12px" id="pvServices"></div>
+      <div style="margin-top:12px"><button class="secondary" onclick="navigate('client')">Voltar ao painel</button></div>
+    </div>
+  `
+  const el = document.getElementById('pvServices')
+  if(services.length===0){ el.innerHTML = '<div class="muted-note">Este profissional não cadastrou serviços.</div>'; return }
+  el.innerHTML = services.map(s=>`
+    <div class="list-item">
+      <strong>${escapeHtml(s.nome)}</strong> — R$ ${Number(s.preco).toFixed(2)} • ${s.duracao}min
+      <div class="muted-note" style="margin-top:6px">${escapeHtml(s.descricao||'')}</div>
+      <div style="margin-top:8px">
+        <label>Horários disponíveis</label>
+        <select id="slotSel_${s.id}">${slots.length? slots.map(sl=>`<option value="${sl.id}">${new Date(sl.datetime).toLocaleString()}</option>`).join('') : `<option disabled>Sem horários</option>`}</select>
+        <div style="margin-top:8px;text-align:right"><button class="btn" onclick="requestAppointment('${s.id}','${profEmail}')">Solicitar agendamento</button></div>
+      </div>
+    </div>`).join('')
+  if(push) navigate('viewServices', {profEmail})
+}
+
+/* request appointment (client) */
+function requestAppointment(serviceId, profEmail){
+  const user = getLogged()
+  if(!user || user.tipo !== 'cliente'){ alert('Faça login como cliente para solicitar.'); navigate('login'); return }
+  const selectEl = document.getElementById('slotSel_' + serviceId)
+  if(!selectEl || !selectEl.value){ alert('Escolha um horário disponível.'); return }
+  const slotId = selectEl.value
+  const slot = read(KEY_SLOTS).find(s=>s.id===slotId)
+  if(!slot){ alert('Horário inválido.'); return }
+  const service = read(KEY_SERVICES).find(s=>s.id===serviceId)
+  const requests = read(KEY_REQUESTS)
+  const newReq = {
+    id: uid('req'),
+    clientEmail: user.email,
+    clientName: user.nome,
+    profEmail,
+    profName: (read(KEY_USERS).find(u=>u.email===profEmail)||{}).nome || '',
+    serviceId: service ? service.id : null,
+    servico: service ? service.nome : '',
+    datetime: slot.datetime,
+    status: 'Pendente',
+    createdAt: new Date().toISOString()
+  }
+  requests.push(newReq)
+  write(KEY_REQUESTS, requests)
+  alert('Solicitação enviada! Aguarde aprovação do profissional.')
+  navigate('client')
+}
+
+/* ------- PROFESSIONAL DASHBOARD ------- */
+function renderProfDashboard(push=true){
+  const user = getLogged()
+  if(!user || user.tipo !== 'profissional'){ alert('Apenas profissionais.'); return navigate('landing') }
+  $main.innerHTML = `
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>Painel do Profissional</h2>
+          <div class="muted-note">Bem-vindo, <strong>${escapeHtml(user.nome)}</strong> — ${escapeHtml(user.city||'')}</div>
+        </div>
+
+        <div class="card">
+          <h3>Serviços cadastrados</h3>
+          <div id="profServices" style="margin-top:8px"></div>
+          <div style="margin-top:10px;text-align:right"><button id="addServiceBtn" class="btn">+ Novo Serviço</button></div>
+        </div>
+
+        <div class="card" style="margin-top:12px">
+          <h3>Agenda (horários disponíveis)</h3>
+          <div id="profSlots" style="margin-top:8px"></div>
+          <div style="margin-top:10px;text-align:right"><button id="addSlotBtn" class="btn">+ Adicionar expediente</button></div>
+        </div>
+
+        <div class="card" style="margin-top:12px">
+          <h3>Solicitações</h3>
+          <div id="profRequests" style="margin-top:8px"></div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="card">
+          <h4>Configurações rápidas</h4>
+          <label>Minha cidade</label>
+          <input id="profCity" value="${escapeHtml(user.city||'')}" />
+          <div style="margin-top:8px;text-align:right"><button id="saveCity" class="secondary">Salvar</button></div>
+        </div>
+        <div style="height:12px"></div>
+        <div class="card">
+          <h4>Ajuda</h4>
+          <div class="muted-note">Adicione serviços com preço e duração. Adicione expediente para gerar horários automaticamente.</div>
+        </div>
+      </aside>
+    </div>
+  `
+  document.getElementById('addServiceBtn').onclick = ()=> navigate('addService')
+  document.getElementById('addSlotBtn').onclick = ()=> navigate('addSlot')
+  document.getElementById('saveCity').onclick = saveProfCity
+
+  renderProfServices()
+  renderProfSlots()
+  renderProfRequests()
+  if(push) navigate('prof')
+}
+
+/* render professional services */
+function renderProfServices(){
+  const user = getLogged(); if(!user) return
+  const all = read(KEY_SERVICES).filter(s=>s.profEmail === user.email)
+  const el = document.getElementById('profServices')
+  if(!el) return
+  if(all.length===0){ el.innerHTML = '<div class="muted-note">Nenhum serviço cadastrado.</div>'; return }
+  el.innerHTML = all.map(s => `
+    <div class="list-item">
+      <strong>${escapeHtml(s.nome)}</strong> — R$ ${Number(s.preco).toFixed(2)} • ${s.duracao} min
+      <div class="muted-note" style="margin-top:6px">${escapeHtml(s.descricao||'')}</div>
+      <div style="margin-top:8px" class="right">
+        <button class="secondary" onclick="editService('${s.id}')">Editar</button>
+        <button onclick="deleteService('${s.id}')">Excluir</button>
+      </div>
+    </div>
+  `).join('')
+}
+
+/* render professional slots (agenda) */
+function renderProfSlots(){
+  const user = getLogged(); if(!user) return
+  const arr = read(KEY_SLOTS).filter(s => s.profEmail === user.email).sort((a,b)=> new Date(a.datetime) - new Date(b.datetime))
+  const el = document.getElementById('profSlots')
+  if(!el) return
+  if(arr.length===0){ el.innerHTML = '<div class="muted-note">Nenhum horário disponível.</div>'; return }
+  el.innerHTML = arr.map((s)=>`
+    <div class="list-item">
+      <strong>${new Date(s.datetime).toLocaleString()}</strong>
+      <div class="muted-note" style="margin-top:8px">${s.serviceId ? 'Vinculado ao serviço' : 'Horário livre'}</div>
+      <div style="margin-top:8px" class="right">
+        <button class="secondary" onclick="deleteSlot('${s.id}')">Excluir</button>
+      </div>
+    </div>
+  `).join('')
+}
+
+/* ------- SERVICES: add/edit/delete & slots generation (expediente) ------- */
+
+/* show add service form (modal-like inserted) */
+function showAddServiceForm(push=true){
+  const user = getLogged(); if(!user||user.tipo!=='profissional'){ alert('Apenas profissionais podem adicionar serviços.'); return navigate('landing') }
+  $main.insertAdjacentHTML('afterbegin', `
+    <div id="tmpServiceForm" class="card" style="max-width:700px;margin:0 auto 18px">
+      <button class="back-btn" onclick="history.back()">← Voltar</button>
+      <h3>Novo Serviço</h3>
+      <label>Nome</label><input id="svName"/>
+      <label>Preço (R$)</label><input id="svPrice" type="number" step="0.01"/>
+      <label>Duração (min)</label><input id="svDur" type="number"/>
+      <label>Descrição</label><textarea id="svDesc"></textarea>
+      <div style="margin-top:10px;text-align:right">
+        <button id="saveSv" class="btn">Salvar</button>
+        <button id="cancelSv" class="secondary">Cancelar</button>
+      </div>
+    </div>
+  `)
+  document.getElementById('cancelSv').onclick = ()=> document.getElementById('tmpServiceForm').remove()
+  document.getElementById('saveSv').onclick = ()=>{
+    const nome = document.getElementById('svName').value.trim()
+    const preco = parseFloat(document.getElementById('svPrice').value) || 0
+    const dur = parseInt(document.getElementById('svDur').value) || 60
+    const desc = document.getElementById('svDesc').value.trim()
+    if(!nome){ alert('Nome obrigatório'); return }
+    const arr = read(KEY_SERVICES)
+    const user = getLogged()
+    arr.push({ id: uid('sv'), profEmail: user.email, profName: user.nome, city: user.city||'', nome, preco, duracao: dur, descricao: desc })
+    write(KEY_SERVICES, arr)
+    document.getElementById('tmpServiceForm').remove()
+    renderProfServices()
+    renderProfSlots()
+  }
+  if(push) navigate('addService')
+}
+
+function editService(id){
+  const arr = read(KEY_SERVICES)
+  const s = arr.find(x=>x.id===id); if(!s) return
+  const nome = prompt('Nome do serviço:', s.nome); if(nome===null) return
+  const preco = parseFloat(prompt('Preço (R$):', s.preco)) || s.preco
+  const dur = parseInt(prompt('Duração (min):', s.duracao)) || s.duracao
+  const desc = prompt('Descrição:', s.descricao) || s.descricao
+  s.nome = nome; s.preco = preco; s.duracao = dur; s.descricao = desc
+  write(KEY_SERVICES, arr)
+  renderProfServices()
+}
+
+/* delete service */
+function deleteService(id){
+  if(!confirm('Excluir serviço?')) return
+  let arr = read(KEY_SERVICES); arr = arr.filter(x=>x.id!==id); write(KEY_SERVICES, arr); renderProfServices()
+  // also remove serviceId from slots (optional)
+  let slots = read(KEY_SLOTS).map(s => s.serviceId === id ? Object.assign({}, s, {serviceId: null}) : s)
+  write(KEY_SLOTS, slots); renderProfSlots()
+}
+
+/* show add slot (expediente) form and generate slots */
+function showAddSlotForm(push=true){
+  const user = getLogged(); if(!user||user.tipo!=='profissional'){ alert('Apenas profissionais podem adicionar expediente.'); return navigate('landing') }
+
+  const services = read(KEY_SERVICES).filter(s=>s.profEmail===user.email)
+  const servicesOptions = `<option value="">(nenhuma - gerar genérico)</option>` + services.map(s=>`<option value="${s.id}">${escapeHtml(s.nome)} — ${s.duracao}min</option>`).join('')
+
+  $main.insertAdjacentHTML('afterbegin', `
+    <div id="tmpSlotForm" class="card" style="max-width:720px;margin:0 auto 18px">
+      <button class="back-btn" onclick="history.back()">← Voltar</button>
+      <h3>Novo Expediente (gerar horários)</h3>
+      <label>Data</label><input id="shiftDate" type="date"/>
+      <label>Início (hh:mm)</label><input id="shiftStart" type="time"/>
+      <label>Fim (hh:mm)</label><input id="shiftEnd" type="time"/>
+      <label>Vincular horários a um serviço específico (opcional)</label>
+      <select id="shiftService">${servicesOptions}</select>
+      <div class="muted-note">Os horários serão gerados automaticamente com base na duração média dos seus serviços (ou 60 min padrão). Se escolher um serviço, a duração desse serviço será usada.</div>
+      <div style="margin-top:12px;text-align:right">
+        <button id="genShift" class="btn">Gerar horários</button>
+        <button id="cancelShift" class="secondary">Cancelar</button>
+      </div>
+    </div>
+  `)
+
+  document.getElementById('cancelShift').onclick = ()=> document.getElementById('tmpSlotForm').remove()
+
+  document.getElementById('genShift').onclick = ()=>{
+    const date = document.getElementById('shiftDate').value
+    const start = document.getElementById('shiftStart').value
+    const end = document.getElementById('shiftEnd').value
+    const linkedServiceId = document.getElementById('shiftService').value || null
+    if(!date || !start || !end){ alert('Informe data, início e fim.'); return }
+    const startDT = new Date(date + 'T' + start + ':00')
+    const endDT = new Date(date + 'T' + end + ':00')
+    if(isNaN(startDT) || isNaN(endDT) || endDT <= startDT){ alert('Intervalo inválido. Verifique as datas/horários.'); return }
+
+    const servicesAll = read(KEY_SERVICES).filter(s=>s.profEmail===user.email)
+    let avg = 60
+    if(servicesAll.length>0){
+      const sum = servicesAll.reduce((acc,s)=>acc + (parseInt(s.duracao)||60), 0)
+      avg = Math.round(sum / servicesAll.length) || 60
+    }
+
+    let slotDuration = avg
+    if(linkedServiceId){
+      const linked = servicesAll.find(s=>s.id===linkedServiceId)
+      if(linked && linked.duracao) slotDuration = parseInt(linked.duracao) || slotDuration
+    }
+
+    const slotsArr = read(KEY_SLOTS)
+    const newSlots = []
+    let cursor = new Date(startDT)
+    while ((new Date(cursor.getTime() + slotDuration*60000)) <= endDT){
+      const iso = new Date(cursor).toISOString()
+      const exists = slotsArr.some(s => s.profEmail === user.email && s.datetime === iso)
+      if(!exists){
+        const slotObj = {
+          id: uid('slot'),
+          profEmail: user.email,
+          profName: user.nome,
+          datetime: iso,
+          serviceId: linkedServiceId || null
+        }
+        slotsArr.push(slotObj)
+        newSlots.push(slotObj)
+      }
+      cursor = new Date(cursor.getTime() + slotDuration*60000)
+    }
+
+    write(KEY_SLOTS, slotsArr)
+    alert(`Gerados ${newSlots.length} novos horários (duração: ${slotDuration} min).`)
+    document.getElementById('tmpSlotForm').remove()
+    renderProfSlots()
+  }
+
+  if(push) navigate('addSlot')
+}
+
+/* delete single slot */
+function deleteSlot(id){
+  if(!confirm('Excluir este horário?')) return
+  let arr = read(KEY_SLOTS); arr = arr.filter(s=>s.id!==id); write(KEY_SLOTS, arr); renderProfSlots()
+}
+
+/* ------- Requests: render, approve, reject ------- */
+function renderProfRequests(){
+  const user = getLogged(); if(!user) return
+  const arr = read(KEY_REQUESTS).filter(r => r.profEmail === user.email).sort((a,b)=> new Date(a.createdAt) - new Date(b.createdAt))
+  const el = document.getElementById('profRequests')
+  if(!el) return
+  if(arr.length===0){ el.innerHTML = '<div class="muted-note">Nenhuma solicitação.</div>'; return }
+  el.innerHTML = arr.map(r => {
+    const serv = read(KEY_SERVICES).find(s => s.id === r.serviceId) || {}
+    return `<div class="list-item"><strong>${escapeHtml(r.clientName)}</strong><div class="muted-note">${new Date(r.datetime).toLocaleString()} — ${escapeHtml(serv.nome||r.servico)}</div><div style="margin-top:8px">Status: <b>${escapeHtml(r.status)}</b></div>
+      <div style="margin-top:8px" class="right">
+        ${r.status==='Pendente' ? `<button class="btn" onclick="approveRequest('${r.id}')">Aprovar</button><button class="secondary" onclick="rejectRequest('${r.id}')">Recusar</button>` : ''}
+      </div></div>`
+  }).join('')
+}
+
+function approveRequest(id){
+  if(!confirm('Deseja aprovar esta solicitação?')) return
+  const arr = read(KEY_REQUESTS)
+  const req = arr.find(r=>r.id===id); if(!req) return
+  req.status = 'Aprovado'
+  let slots = read(KEY_SLOTS)
+  slots = slots.filter(s => !(s.profEmail === req.profEmail && s.datetime === req.datetime))
+  write(KEY_SLOTS, slots)
+  write(KEY_REQUESTS, arr)
+  alert('Solicitação aprovada — horário reservado.')
+  renderProfRequests(); renderProfSlots()
+}
+
+function rejectRequest(id){
+  if(!confirm('Deseja recusar esta solicitação?')) return
+  const arr = read(KEY_REQUESTS)
+  const req = arr.find(r=>r.id===id); if(!req) return
+  req.status = 'Recusado'
+  write(KEY_REQUESTS, arr)
+  alert('Solicitação recusada.')
+  renderProfRequests()
+}
+
+/* ------- Utility: save prof city and safe rerender ------- */
+function saveProfCity(){
+  const newCity = document.getElementById('profCity').value.trim()
+  const users = read(KEY_USERS)
+  const user = getLogged()
+  const uobj = users.find(u=>u.email === user.email)
+  if(uobj){ uobj.city = newCity; write(KEY_USERS, users); setLogged(uobj); alert('Cidade atualizada.') }
+  const services = read(KEY_SERVICES)
+  services.forEach(s => { if(s.profEmail === user.email) s.city = newCity })
+  write(KEY_SERVICES, services)
+  renderProfDashboard()
+}
+
+function safeRerender(){
+  const st = history.state || {route:'landing'}
+  renderFromState(st, {push:false})
+}
+
+/* ------- Init ------- */
+function initApp(){
+  renderHeader()
+  const user = getLogged()
+  const hash = location.hash.slice(1)
+  if(!user && hash){
+    const parts = hash.split('/')
+    const route = parts[0]
+    if(route === 'register' && parts[1]) return navigate('register', {preType: parts[1]}, true)
+    if(route === 'login') return navigate('login', {}, true)
+  }
+  if(user){
+    if(user.tipo === 'profissional') navigate('prof', {}, true)
+    else navigate('client', {}, true)
+  } else {
+    navigate('landing', {}, true)
+  }
+  renderHeader()
+}
+initApp()
+renderHeader()
+</script>
+</body>
+</html>
